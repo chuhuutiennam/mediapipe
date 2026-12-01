@@ -507,20 +507,11 @@ Dùng khi server không có kết nối internet. Wheel của các dependencies 
 ```bash
 cd /path/to/mediapipe  # máy local, cùng OS/arch với server
 
-# Download dependencies khớp Python 3.12 + RHEL 8 (manylinux)
-pip3.12 download -d wheels/ \
-    "mediapipe==0.10.35" \
-    "grpcio==1.81.1" \
-    "grpcio-tools==1.81.1" \
-    "protobuf==6.33.6" \
-    "numpy==2.4.6" \
-    "Pillow==12.3.0" \
-    "PyYAML>=6.0" \
-    "ruamel.yaml>=0.19" \
-    "prometheus-client>=0.20"
+# Tải dependencies từ pyproject.toml và công cụ build
+python3.12 -m pip download -d wheels/ . "setuptools>=65" wheel
 ```
 
-> **Lưu ý:** wheel `mediapipe_video` **không** download từ PyPI — được build trực tiếp trên server ở bước 3.
+Script cài đặt build worker từ mã nguồn trên server và dùng `wheels/` để cài thư viện và công cụ build.
 
 ### Bước 2 — Upload toàn bộ SRC_DIR (gồm wheels/) lên server
 
@@ -537,18 +528,11 @@ mkdir -p /u01/ims/namcht/mediapipe
 tar -xzf /u01/ims/namcht/mediapipe.tar.gz -C /u01/ims/namcht/mediapipe
 ```
 
-### Bước 3 — Build wheel mediapipe_video trên server
+### Bước 3 — Chạy check rồi cài đặt
 
 ```bash
 cd /u01/ims/namcht/mediapipe
-python3.12 -m pip wheel . -w wheels/ --no-deps
-```
 
-Sau bước này `wheels/` có đủ 9 files (8 dependencies + 1 app wheel).
-
-### Bước 4 — Chạy check rồi cài đặt
-
-```bash
 # Kiểm tra môi trường
 bash scripts/check.sh --mode install --delegate gpu --offline
 
@@ -888,15 +872,9 @@ Could not make proto path relative: .../mediapipe_video/video.proto: No such fil
 RuntimeError: cannot compile video.proto
 ```
 
-File `video.proto` chưa được copy vào package sau khi install. `install.sh` và `upgrade.sh` tự động xử lý bước này, nhưng nếu cài thủ công bằng `pip install` thì cần copy thêm:
+Wheel mới chứa `video.proto`. Nếu lỗi xảy ra do đã cài wheel cũ thiếu file, dùng `upgrade.sh` từ checkout hiện tại để build và cài lại worker. Kiểm tra trong virtualenv của worker:
 
 ```bash
-PKG_DIR=$(/opt/nemotron-venv/bin/python -c \
-    "import mediapipe_video, os; print(os.path.dirname(mediapipe_video.__file__))")
-
-cp /u01/ims/namcht/mediapipe/src/proto/video.proto "$PKG_DIR/video.proto"
-
-# Kiểm tra
 /opt/nemotron-venv/bin/python -c "from mediapipe_video.contract import pb; print('OK')"
 ```
 

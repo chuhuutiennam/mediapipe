@@ -130,6 +130,12 @@ class Worker:
             _abort(context, grpc.StatusCode.INVALID_ARGUMENT, "first message must contain config, session_id, and stream_id")
             return
         config = first.config
+        if config.ai_service not in ("", "segmentation"):
+            _abort(context, grpc.StatusCode.INVALID_ARGUMENT, "worker supports segmentation only")
+            return
+        if config.input_format not in ("", "jpeg"):
+            _abort(context, grpc.StatusCode.INVALID_ARGUMENT, "input_format must be jpeg")
+            return
         if config.effect_type not in self.seg_config.allowed_effect_types:
             _abort(context, grpc.StatusCode.INVALID_ARGUMENT, "unsupported effect_type")
             return
@@ -209,6 +215,10 @@ class Worker:
                             continue
                     if req.is_eos:
                         return  # last frame queued — sentinel follows via finally
+            except grpc.RpcError:
+                # The request iterator raises on cancellation/abort during call
+                # teardown. The consumer still needs the sentinel below.
+                logger.debug("request stream ended session=%s", first.session_id)
             finally:
                 # Always put the sentinel so the consumer is never left hanging.
                 try:

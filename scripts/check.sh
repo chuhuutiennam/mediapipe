@@ -335,9 +335,7 @@ check_wheels() {
     if [[ ! -d "$WHL_DIR" ]]; then
         fail "Thư mục wheels/ không tồn tại: $WHL_DIR"
         fail "  Chạy trên máy có internet:"
-        fail "    pip download -d wheels/ mediapipe==0.10.35 grpcio==1.81.1 grpcio-tools==1.81.1 \\"
-        fail "        protobuf==6.33.6 numpy==2.4.6 'opencv-contrib-python>=4.5' 'PyYAML>=6.0' 'ruamel.yaml>=0.19'"
-        fail "    pip wheel . -w wheels/ --no-deps"
+        fail "    python3.12 -m pip download -d wheels/ . 'setuptools>=65' wheel"
         return
     fi
 

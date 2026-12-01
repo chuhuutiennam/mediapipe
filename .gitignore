@@ -23,8 +23,11 @@ checkpoint/*.task
 # Source archives
 *.zip
 
-# Runtime logs
-logs/*.log
+# Local installation and runtime files
+/.app_dir
+/.app_venv
+/run/
+/logs/
 
 # IDE
 .idea/

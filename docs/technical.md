@@ -41,10 +41,9 @@ mediapipe/
 │   │   ├── config.py             # Dataclass config + YAML loader
 │   │   ├── contract.py           # Compile video.proto lúc import → pb
 │   │   ├── log.py                # JSON log formatter + file rotation
-│   │   ├── metrics.py            # Prometheus metrics + periodic snapshot log
-│   │   └── video.proto           # Bản copy của src/proto/video.proto (đóng gói cùng package)
+│   │   └── metrics.py            # Prometheus metrics + periodic snapshot log
 │   ├── proto/
-│   │   └── video.proto           # Contract gốc (canonical)
+│   │   └── video.proto           # Snapshot từ internal/ai/proto/video.proto; không sửa độc lập
 │   └── mediapipe_video.egg-info/ # Sinh bởi pip install -e (không commit)
 │
 ├── etc/
@@ -62,7 +61,7 @@ mediapipe/
 └── .venv/, .idea/, .pytest_cache/   # Môi trường/IDE/cache cục bộ (không commit)
 ```
 
-**Contract proto**: `src/proto/video.proto` là bản gốc. `src/mediapipe_video/video.proto` là bản copy đóng gói trong package (`package-data`), và là file `contract.py` thực sự đọc lúc runtime. Hai file phải giữ đồng bộ.
+Các message dùng chung được định nghĩa trong `internal/ai/proto/video.proto` của gateway. Chạy `bash scripts/generate-video-proto.sh` từ repo gateway để sinh Go binding và đồng bộ snapshot `src/proto/video.proto`. Worker đọc snapshot trong mã nguồn. Khi build, gói mã nguồn giữ nguyên đường dẫn snapshot, còn wheel chứa bản sao tại `mediapipe_video/video.proto`.
 
 ---
 
@@ -150,7 +149,7 @@ Dataclass `ServerConfig`, `MediaPipeConfig`, `SegmentationConfig`, `LogConfig`, 
 
 ### `contract.py`
 
-`load_contract()` compile `video.proto` (cùng thư mục với file này) bằng `grpc_tools.protoc` vào thư mục tạm, import `video_pb2`, trả về module. Biến `pb` được tạo ngay lúc import module.
+`load_contract()` dùng `grpc_tools.protoc` để biên dịch snapshot trong mã nguồn hoặc trong wheel vào thư mục tạm rồi import `video_pb2`. Biến `pb` được tạo ngay lúc import module.
 
 ### `log.py`
 

@@ -1,22 +1,30 @@
 # MediaPipe Worker — Architecture Analysis
 
-Cập nhật theo code: 2026-09-29 (v1.0.1)
+Cấu trúc nội bộ theo v1.0.1; ranh giới tích hợp cập nhật ngày 2026-11-05 theo
+ba module `media_ai_video`, `mediapipe`, `gesture`.
 
 ---
 
 ## 1. Mô tả Project & Mục tiêu
 
-**MediaPipe Worker** (package `mediapipe_video`) là một **Python microservice** thuộc hệ thống `media_ai_video`. Nó đóng vai trò là AI inference backend chuyên xử lý **video segmentation** theo thời gian thực — tách người (foreground) khỏi nền (background) trong từng video frame.
+**MediaPipe Worker** (package `mediapipe_video`) là module Python `mediapipe`
+độc lập, nằm cùng cấp module RTPGW `media_ai_video` và module worker `gesture`.
+Nó thuộc nhóm worker của hệ thống AI engine, chuyên xử lý **video segmentation**:
+tách người (foreground) khỏi nền (background) trong từng frame.
 
 ### Project này dùng để làm gì?
 
-Worker nhận video frame liên tục qua **gRPC bidirectional streaming**, chạy model ML để tạo **segmentation mask**, rồi trả kết quả về cho gateway để áp dụng hiệu ứng:
+Worker nhận frame qua **gRPC bidirectional streaming**, chạy model tạo
+**segmentation mask** rồi trả về bộ điều phối AI. Kết quả đi tiếp qua RTPGW tới
+MF để áp dụng hiệu ứng:
 
 - `bg_blur` — Làm mờ nền
 - `bg_replace` — Thay nền bằng ảnh khác
 - `bg_remove` — Xóa nền hoàn toàn (trong suốt)
 
-Worker chỉ tạo mask; việc áp dụng hiệu ứng do Gateway thực hiện. Danh sách `effect_type` hợp lệ cấu hình được (`segmentation.allowed_effect_types`).
+Worker tạo mask; MF ghép ảnh nguồn và hiệu ứng. Danh sách `effect_type` hợp lệ
+cấu hình được (`segmentation.allowed_effect_types`). Chế độ RTPGW gọi trực tiếp
+worker vẫn được hỗ trợ khi không bật `video.ai.engine_target`.
 
 ### Mục tiêu
 
@@ -36,31 +44,33 @@ MediaPipe Worker là **một node trong pipeline xử lý video** của hệ th�
 
 | Lớp | Công nghệ | Vai trò |
 |---|---|---|
-| **Gateway** | Go | Tiếp nhận RTP stream, decode, resize, JPEG-encode, gửi qua gRPC |
+| **RTPGW — media_ai_video** | Go | Tiếp nhận RTP, decode, lấy mẫu/resize/JPEG nguồn, gửi tới engine và chuyển kết quả tới MF |
+| **Bộ điều phối video-ai-engine** | Go, binary riêng | Nhận source, chọn endpoint mediapipe theo task, lấy mẫu/resize/JPEG cho segmentation, quản lý queue và timeout |
 | **MediaPipe Worker** | Python | Nhận JPEG frame, chạy inference, trả RLE mask |
 | **TFLite Model** | `selfie_segmenter.tflite` | ML model chạy bên trong Worker |
-| **Proto Contract** | `video.proto` | Định nghĩa giao tiếp giữa Gateway ↔ Worker |
+| **MF** | C++ trong lab | Ghép frame nguồn, mask và hiệu ứng |
+| **Proto Contract** | `video.proto` | `Process` giữa RTPGW và engine; `Segment` giữa engine và worker |
 
 ### Vị trí trong hệ thống
 
 ```
 Client (WebRTC/RTP)
         ↓
-   Gateway (Go)
-   ├── FPS sampling
-   ├── Decode + Resize + JPEG encode
-   └── gRPC stream → MediaPipe Worker (Python)
-                         ├── Producer thread: đọc stream + JPEG decode (cv2)
-                         ├── ImageSegmenter (LIVE_STREAM)
-                         ├── TFLite model (GPU/CPU)
-                         └── RLE mask → trả về Gateway
+RTPGW (media_ai_video, Go): decode RTP/H264 + lấy mẫu nguồn + JPEG
+        ↓ Process
+Bộ điều phối video-ai-engine (Go)
+├── Task segmentation → Segment → MediaPipe Worker (Python)
+│   ├── Producer thread: đọc stream + JPEG decode (cv2)
+│   ├── ImageSegmenter (LIVE_STREAM) + TFLite model (GPU/CPU)
+│   └── RLE mask → engine → RTPGW → MF ghép ảnh
+└── Task gesture → module gesture (nếu được yêu cầu)
 ```
 
 ### Đặc điểm kiến trúc
 
-- **Process boundary rõ ràng**: Gateway (Go) và Worker (Python) chạy trong 2 process riêng biệt, giao tiếp qua gRPC (mặc định `127.0.0.1:50052`)
+- **Process boundary rõ ràng**: RTPGW, bộ điều phối và worker chạy riêng, giao tiếp qua gRPC; endpoint worker mặc định `127.0.0.1:50052`. Engine quản lý RPC/phiên; việc khởi động tiến trình worker do triển khai đảm nhiệm.
 - **Stateless per-stream**: Mỗi gRPC stream tạo một `ImageSegmenter`, `SimpleQueue`, `decode_queue` riêng; không chia sẻ state giữa các stream, ngoại trừ semaphore giới hạn GPU segmenter và các metric toàn cục
-- **Contract-first**: `video.proto` là nguồn sự thật. Worker compile bản `src/mediapipe_video/video.proto` (đóng gói trong package) lúc import; bản gốc ở `src/proto/video.proto`. Hai bản phải giữ đồng bộ thủ công, và cần đồng bộ với file Gateway dùng
+- **Contract-first**: `internal/ai/proto/video.proto` của gateway là nguồn của các message dùng chung. Script sinh Go binding đồng bộ snapshot `src/proto/video.proto` cho worker. Wheel đóng gói snapshot này để chạy độc lập.
 - **Producer–consumer trong từng stream**: một thread đọc + decode JPEG, một thread điều khiển GPU, nhờ đó decode frame kế tiếp chồng lấp với inference frame hiện tại
 - **Một response cho mỗi frame, trả ngay**: consumer xử lý tuần tự từng frame (submit → chờ callback → RLE → yield), tối đa một frame trên GPU (LIVE_STREAM sẽ drop frame nếu submit chồng)
 - **Async callback model**: MediaPipe LIVE_STREAM trả kết quả qua callback bất đồng bộ; Worker dùng `SimpleQueue` để đồng bộ về thread xử lý stream
@@ -187,7 +197,7 @@ server.main()
 
 ### External dependencies (ngoài process)
 
-- **`video.proto`** — đóng gói trong package (`src/mediapipe_video/video.proto`), bản gốc ở `src/proto/video.proto`
+- **`video.proto`** — worker dùng snapshot `src/proto/video.proto` từ mã nguồn hoặc bản snapshot đóng gói tại `mediapipe_video/video.proto` khi cài wheel.
 - **TFLite model file** — `--model` hoặc `mediapipe.model` (ví dụ: `checkpoint/selfie_segmenter.tflite`)
 - **GPU driver** — cần EGL/OpenGL ES nếu chạy với `delegate=gpu` (hoặc `auto` muốn dùng GPU); trên RHEL 8 headless cần thêm thư viện X11 (xem `docs/deployment.md`)
 - **File config** — `etc/config.yaml` (tùy chọn)

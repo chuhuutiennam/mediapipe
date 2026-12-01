@@ -3,6 +3,7 @@ import logging
 import math
 import threading
 import time
+from itertools import accumulate
 from typing import Any
 
 from prometheus_client import Counter, Gauge, Histogram, start_http_server
@@ -90,7 +91,9 @@ def _clabel(counter, **labels) -> float:
 
 def _hist_buckets(hist) -> list[float]:
     """Return cumulative bucket counts as a plain list (includes +Inf bucket)."""
-    return [b.get() for b in hist._buckets]
+    # prometheus_client stores disjoint buckets internally; exported buckets
+    # are cumulative. Histograms have no private _count attribute.
+    return list(accumulate(b.get() for b in hist._buckets))
 
 
 def _hist_quantile(upper_bounds: list[float], cum_counts: list[float], q: float) -> float:
@@ -118,7 +121,7 @@ def _hist_quantile(upper_bounds: list[float], cum_counts: list[float], q: float)
 
 def _hist_avg(hist) -> float:
     """Average value of all observations; NaN if none."""
-    count = hist._count.get()
+    count = sum(bucket.get() for bucket in hist._buckets)
     return hist._sum.get() / count if count else math.nan
 
 
@@ -205,7 +208,7 @@ def start_periodic_logger(interval_secs: float) -> None:
                 # ── interval-based latency percentiles ────────────────────────
                 cur_lat_buckets = _hist_buckets(INFERENCE_LATENCY)
                 cur_lat_sum   = INFERENCE_LATENCY._sum.get()
-                cur_lat_count = INFERENCE_LATENCY._count.get()
+                cur_lat_count = cur_lat_buckets[-1]
 
                 if prev_lat_buckets:
                     delta_buckets = [c - p for c, p in zip(cur_lat_buckets, prev_lat_buckets)]

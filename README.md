@@ -1,6 +1,12 @@
 # mediapipe-video
 
-Python gRPC microservice thực hiện **video background segmentation** theo thời gian thực bằng [MediaPipe ImageSegmenter](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter). Nhận JPEG frame từ gateway, trả về binary mask dạng RLE để gateway áp dụng hiệu ứng `bg_blur`, `bg_replace`, hoặc `bg_remove`.
+Module worker Python thực hiện **video background segmentation** bằng
+[MediaPipe ImageSegmenter](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter).
+Trong chế độ AI engine, worker nhận JPEG từ bộ điều phối `video-ai-engine`, trả
+mask RLE qua engine và RTPGW (`media_ai_video`) tới MF để áp dụng hiệu ứng
+`bg_blur`, `bg_replace`, hoặc `bg_remove`. Module này nằm cùng cấp `media_ai_video`
+và worker `gesture`; xem [kiến trúc module](docs/architecture.md). Chế độ RTPGW
+gọi trực tiếp worker vẫn được hỗ trợ.
 
 **Source code:** https://github.com/chuhuutiennam/mediapipe
 
@@ -110,14 +116,13 @@ mediapipe/
 │   └── mediapipe_video/        # Python package chính
 │       ├── __init__.py
 │       ├── __main__.py         # python -m mediapipe_video entry point
-│       ├── contract.py         # Compile video.proto (bản trong package) → video_pb2
+│       ├── contract.py         # Compile video.proto → video_pb2
 │       ├── codec.py            # encode_rle(), threshold_mask()
 │       ├── segmenter.py        # class Worker + gRPC stream handler
 │       ├── server.py           # main(): CLI, load config, gRPC server bootstrap
 │       ├── config.py           # Dataclass config + YAML loader
 │       ├── log.py              # JSON log formatter, rotate file theo ngày
-│       ├── metrics.py          # Prometheus metrics + log snapshot định kỳ
-│       └── video.proto         # Bản copy của src/proto/video.proto, đóng gói vào wheel
+│       └── metrics.py          # Prometheus metrics + log snapshot định kỳ
 │
 ├── tests/
 │   ├── conftest.py             # Shared fixtures và test helpers

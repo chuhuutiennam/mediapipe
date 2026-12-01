@@ -8,8 +8,11 @@ from grpc_tools import protoc
 
 
 def load_contract():
-    """Generate Python bindings from video.proto bundled inside the package."""
-    proto_file = Path(__file__).parent / "video.proto"
+    """Compile the worker snapshot from the source tree or installed package."""
+    package_dir = Path(__file__).resolve().parent
+    proto_file = package_dir / "video.proto"
+    if package_dir.parent.name == "src":
+        proto_file = package_dir.parent / "proto" / "video.proto"
     proto_dir = proto_file.parent
     with tempfile.TemporaryDirectory(prefix="video-proto-") as generated:
         if protoc.main(["protoc", f"-I{proto_dir}", f"--python_out={generated}", str(proto_file)]):

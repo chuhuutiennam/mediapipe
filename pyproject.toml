@@ -35,9 +35,7 @@ mediapipe-video = "mediapipe_video.server:main"
 # ---------------------------------------------------------------------------
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-mediapipe_video = ["video.proto"]
+include = ["mediapipe_video*"]
 
 # ---------------------------------------------------------------------------
 # pytest

@@ -4,7 +4,7 @@
 #
 # Steps:
 #   1. Stop the running instance (if any)
-#   2. Reinstall package from SRC_DIR (or SRC_DIR/wheels/ in offline mode)
+#   2. Reinstall package from SRC_DIR (dependencies from SRC_DIR/wheels/ in offline mode)
 #   3. Sync start.sh / stop.sh to APP_DIR/scripts/
 #   4. Restart (unless --no-restart)
 #
@@ -141,16 +141,13 @@ log "Upgrading mediapipe-video (offline=$OFFLINE) ..."
 if [[ "$OFFLINE" == true ]]; then
     WHL_DIR="$SRC_DIR/wheels"
     [[ -d "$WHL_DIR" ]] || die "Offline mode requires SRC_DIR/wheels/"
-    # Bước 1: cập nhật dependency wheels — không download
-    readarray -t _wheels < <(find "$WHL_DIR" -name "*.whl" | sort)
+    # Cài dependency và build tool từ cache; worker luôn build từ source.
+    readarray -t _wheels < <(find "$WHL_DIR" -name "*.whl" ! -name "mediapipe_video-*.whl" | sort)
+    if (( ${#_wheels[@]} )); then
+        run "$VENV/bin/python" -m pip install --no-index --no-deps "${_wheels[@]}"
+    fi
     run "$VENV/bin/python" -m pip install \
         --no-index \
-        --find-links="$WHL_DIR" \
-        --no-deps \
-        --no-build-isolation \
-        "${_wheels[@]}"
-    # Bước 2: cài lại package chính từ SRC_DIR — không cần network
-    run "$VENV/bin/python" -m pip install \
         --no-deps \
         --no-build-isolation \
         --upgrade \
@@ -159,23 +156,6 @@ else
     run "$VENV/bin/python" -m pip install --upgrade "$SRC_DIR" --quiet
 fi
 ok "Package upgraded ($CURRENT_VER → $NEW_VER)"
-
-# ── ensure video.proto is in installed package (package-data fallback) ────────
-PROTO_SRC="$SRC_DIR/src/proto/video.proto"
-if [[ -f "$PROTO_SRC" ]]; then
-    if [[ "$DRY_RUN" == false ]]; then
-        PKG_DIR=$("$VENV/bin/python" -c \
-            "import mediapipe_video, os; print(os.path.dirname(mediapipe_video.__file__))")
-        if [[ -n "$PKG_DIR" ]]; then
-            cp -f "$PROTO_SRC" "$PKG_DIR/video.proto"
-            ok "video.proto → $PKG_DIR/"
-        fi
-    else
-        printf '[DRY-RUN] would copy video.proto → <venv>/site-packages/mediapipe_video/\n'
-    fi
-else
-    log "video.proto không tìm thấy tại $PROTO_SRC — bỏ qua"
-fi
 
 # ── sync management scripts ───────────────────────────────────────────────────
 log "Syncing management scripts ..."

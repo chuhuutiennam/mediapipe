@@ -119,6 +119,19 @@ class TestSegmentStream:
         assert responses == []
         assert segmenters[-1].closed
 
+    @pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
+    def test_request_iterator_rpc_error_drains_queued_frame(self, live_stream, context):
+        worker, segmenters, _ = live_stream
+
+        def cancelled_requests():
+            yield from make_requests(timestamps=(0,), eos="half-close")
+            raise grpc.RpcError()
+
+        responses = list(worker.Segment(cancelled_requests(), context))
+        assert [response.mask.frame_id for response in responses] == [1]
+        assert responses[0].mask.status == "ok"
+        assert segmenters[-1].closed
+
     def test_wrong_callback_timestamp_aborts(self, live_stream, context):
         worker, _, process_ref = live_stream
         process_ref[0] = lambda cb, img, ts: deliver_result(cb, img, ts + 1)

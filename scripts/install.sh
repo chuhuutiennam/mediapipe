@@ -156,23 +156,22 @@ if [[ "$DRY_RUN" == false ]] && ! "$VENV/bin/python" -m pip --version &>/dev/nul
     "$VENV/bin/python" -m ensurepip --upgrade \
         || die "pip không khả dụng — cài python3.12-pip hoặc thêm pip wheel vào wheels/"
 fi
-run "$VENV/bin/python" -m pip install --upgrade pip --quiet
+if [[ "$OFFLINE" == false ]]; then
+    run "$VENV/bin/python" -m pip install --upgrade pip --quiet
+fi
 
 # ── install package ───────────────────────────────────────────────────────────
 log "Installing mediapipe-video (offline=$OFFLINE) ..."
 if [[ "$OFFLINE" == true ]]; then
     WHL_DIR="$SRC_DIR/wheels"
-    [[ -d "$WHL_DIR" ]] || die "Offline mode requires SRC_DIR/wheels/ — build trước: python3.12 -m pip wheel . -w wheels/ --no-deps"
-    # Bước 1: cài toàn bộ dependency wheels — không download
-    readarray -t _wheels < <(find "$WHL_DIR" -name "*.whl" | sort)
+    [[ -d "$WHL_DIR" ]] || die "Offline mode requires dependency wheels in $WHL_DIR"
+    # Cài dependency và build tool từ cache; worker luôn build từ source.
+    readarray -t _wheels < <(find "$WHL_DIR" -name "*.whl" ! -name "mediapipe_video-*.whl" | sort)
+    if (( ${#_wheels[@]} )); then
+        run "$VENV/bin/python" -m pip install --no-index --no-deps "${_wheels[@]}"
+    fi
     run "$VENV/bin/python" -m pip install \
         --no-index \
-        --find-links="$WHL_DIR" \
-        --no-deps \
-        --no-build-isolation \
-        "${_wheels[@]}"
-    # Bước 2: cài package chính từ SRC_DIR — deps đã có trong venv, không cần network
-    run "$VENV/bin/python" -m pip install \
         --no-deps \
         --no-build-isolation \
         "$SRC_DIR"
@@ -180,23 +179,6 @@ else
     run "$VENV/bin/python" -m pip install "$SRC_DIR" --quiet
 fi
 ok "Package installed"
-
-# ── ensure video.proto is in installed package (package-data fallback) ────────
-PROTO_SRC="$SRC_DIR/src/proto/video.proto"
-if [[ -f "$PROTO_SRC" ]]; then
-    if [[ "$DRY_RUN" == false ]]; then
-        PKG_DIR=$("$VENV/bin/python" -c \
-            "import mediapipe_video, os; print(os.path.dirname(mediapipe_video.__file__))")
-        if [[ -n "$PKG_DIR" ]]; then
-            cp -f "$PROTO_SRC" "$PKG_DIR/video.proto"
-            ok "video.proto → $PKG_DIR/"
-        fi
-    else
-        printf '[DRY-RUN] would copy video.proto → <venv>/site-packages/mediapipe_video/\n'
-    fi
-else
-    log "video.proto không tìm thấy tại $PROTO_SRC — bỏ qua"
-fi
 
 # ── bin wrapper ───────────────────────────────────────────────────────────────
 BIN_WRAPPER="$APP_DIR/bin/mediapipe-video"
@@ -212,6 +194,9 @@ fi
 
 # ── copy model files ──────────────────────────────────────────────────────────
 CHECKPOINT_DIR="$SRC_DIR/checkpoint"
+if [[ ! -d "$CHECKPOINT_DIR" && -d "$SRC_DIR/../checkpoint" ]]; then
+    CHECKPOINT_DIR="$SRC_DIR/../checkpoint"
+fi
 FIRST_MODEL=""
 if [[ -d "$CHECKPOINT_DIR" ]]; then
     for _model in "$CHECKPOINT_DIR"/*.tflite; do
@@ -226,7 +211,7 @@ if [[ -d "$CHECKPOINT_DIR" ]]; then
         [[ -z "$FIRST_MODEL" ]] && FIRST_MODEL="$APP_DIR/models/$(basename "$_model")"
     done
 else
-    log "checkpoint/ not found in SRC_DIR — copy model manually to $APP_DIR/models/"
+    log "checkpoint/ not found in SRC_DIR or sibling directory — copy model manually to $APP_DIR/models/"
 fi
 
 # ── copy config ───────────────────────────────────────────────────────────────
